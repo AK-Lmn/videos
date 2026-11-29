@@ -1,12 +1,12 @@
 // videos.flisk.si: search open video sources and watch the result.
-//   GET /                 home, or results with ?q= (&src=peertube|archive &dur=short|medium|long &page=N)
+//   GET /                 home (topic chips, two rows, how it works), or results with ?q= (&src=peertube|archive &dur=short|medium|long &page=N)
 //   GET /watch            our own watch page: ?src=peertube&host=<host>&id=<uuid|shortid>  or  ?src=archive&id=<identifier>
 //   GET /api/search       { q, results: [...] } for ?q= (&src= &dur= &page=)
 //   GET /icon-512.png     the product icon (also /icon.svg and /favicon.ico); /icon-16.png is the search engine icon
 //   GET /opensearch.xml   the OpenSearch descriptor: a browser can add the site as a search engine
 // Sources: SepiaSearch (the PeerTube network) and the Internet Archive. No YouTube. No database, no keys: free public
 // sources, answers kept 10 minutes in the Cache API.
-import { searchVideos } from './sources.js';
+import { searchVideos, homeFeeds } from './sources.js';
 import { videoDetails, embedOrigin } from './watch.js';
 import { homePage, resultsPage, watchPage, messagePage, watchPath } from './page.js';
 import { cleanQuery, validHost, validId, pageNumber, DURATIONS } from './validate.js';
@@ -97,7 +97,12 @@ async function route(request, env, deps) {
   switch (url.pathname) {
     case '/': {
       const q = cleanQuery(url.searchParams.get('q'));
-      if (!q) return html(homePage(), { cacheSeconds: 300 });
+      if (!q) {
+        // At most two source requests, answers kept 15 minutes. A row that did not load is left out; the page still renders.
+        const feeds = await homeFeeds(deps);
+        const complete = Array.isArray(feeds.popular) && Array.isArray(feeds.classics);
+        return html(homePage(feeds), { imgHosts: thumbHosts([...(feeds.popular ?? []), ...(feeds.classics ?? [])]), cacheSeconds: complete ? 300 : 0 });
+      }
       const srcParam = url.searchParams.get('src');
       const src = SRC_VALUES.includes(srcParam) ? srcParam : 'all';
       const durParam = url.searchParams.get('dur');

@@ -123,21 +123,22 @@ export const sepiaUrl = ({ q, page, dur, per }) => {
 };
 // Lucene operators are dropped: the words are what matters, and a stray quote or colon must not break the query.
 export const archiveTerms = (q) => q.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, ' ').replace(/\s+/g, ' ').trim();
-export const archiveUrl = ({ query, page, per }) =>
-  `https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}${['identifier', 'title', 'creator', 'description', 'date', 'downloads', 'runtime'].map((f) => `&fl%5B%5D=${f}`).join('')}&rows=${per}&page=${page}&output=json`;
+export const archiveUrl = ({ query, page, per, sort }) =>
+  `https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}${['identifier', 'title', 'creator', 'description', 'date', 'downloads', 'runtime'].map((f) => `&fl%5B%5D=${f}`).join('')}${sort ? `&sort%5B%5D=${encodeURIComponent(sort)}` : ''}&rows=${per}&page=${page}&output=json`;
 
 // ---- cache: the Cache API of the Worker's data centre (free, no binding). Failures are never cached. ----
 const cacheKey = (name, params) => new Request(`https://videos.flisk.si/cache/${name}/v1?${new URLSearchParams(params)}`);
-export async function cached(cache, name, params, make) {
+// `keep(value)` decides whether a finished value is worth storing (a partial answer is not); `seconds` is how long.
+export async function cached(cache, name, params, make, { seconds = CACHE_SECONDS, keep = (v) => v != null } = {}) {
   const key = cacheKey(name, params);
   try {
     const hit = await cache?.match(key);
     if (hit) return await hit.json();
   } catch {}
   const value = await make();
-  if (value != null) {
+  if (value != null && keep(value)) {
     try {
-      await cache?.put(key, new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${CACHE_SECONDS}` } }));
+      await cache?.put(key, new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${seconds}` } }));
     } catch {}
   }
   return value;
@@ -196,4 +197,61 @@ export async function searchVideos({ q, src = 'all', page = 1, dur = null }, { f
   wanted.forEach((s, i) => (sources[s] = answers[i] ? 'ok' : 'failed'));
   const ok = answers.filter(Boolean);
   return { results: interleave(ok.map((a) => a.items), PAGE_SIZE), sources, hasMore: ok.some((a) => a.full), page };
+}
+
+// ---- the home page: two rows, at most two requests per home view, kept 15 minutes as one finished piece of data ----
+export const HOME_SECONDS = 900;
+export const HOME_CARDS = 12;
+// "Popular on PeerTube": the most viewed videos published in the last 30 days that run at least a minute. SepiaSearch
+// refuses an empty search, so the row is the month's most viewed videos for this one broad word.
+export const POPULAR = { query: 'documentary', days: 30, minSeconds: 60 };
+// "Classic films and shorts": the Archive's curated film collections, most downloaded first.
+export const CLASSICS = { query: 'collection:(feature_films OR prelinger) AND mediatype:movies', sort: 'downloads desc' };
+const DAY_MS = 86400000;
+
+// Up to `n` items in their original order, no more than `per` from one channel while others are waiting, so one
+// uploader's series cannot fill a row. Short lists are topped up with what was skipped.
+export function spread(items, n = HOME_CARDS, per = 2) {
+  const seen = new Map();
+  const picked = new Set();
+  items.forEach((r, i) => {
+    const k = `${r.host}|${r.channel}`;
+    if (picked.size < n && (seen.get(k) || 0) < per) {
+      seen.set(k, (seen.get(k) || 0) + 1);
+      picked.add(i);
+    }
+  });
+  items.forEach((_, i) => picked.size < n && picked.add(i));
+  return items.filter((_, i) => picked.has(i));
+}
+
+export const popularUrl = ({ since, per }) =>
+  `https://sepiasearch.org/api/v1/search/videos?search=${encodeURIComponent(POPULAR.query)}&sort=-views&startDate=${encodeURIComponent(since)}&durationMin=${POPULAR.minSeconds}&count=${per}&start=0&nsfw=false`;
+
+// { popular, classics }: each a list of results (up to 12), or null when that source did not answer. Never throws.
+// Asks for more than it shows (one request each, 40 and 30 items) so that no single channel fills a row and the parsers
+// can drop live, nsfw and unusable entries.
+export async function homeFeeds({ fetch = globalThis.fetch, cache = globalThis.caches?.default, now = Date.now } = {}) {
+  const day = Math.floor(now() / DAY_MS) * DAY_MS; // midnight UTC, so the URL does not change within a day
+  const since = new Date(day - POPULAR.days * DAY_MS).toISOString();
+  const row = async (url, parse) => {
+    const { data } = await getJson(fetch, url);
+    const all = parse(data);
+    return all ? spread(all) : null;
+  };
+  const value = await cached(
+    cache,
+    'home',
+    {},
+    async () => {
+      const [popular, classics] = await Promise.all([
+        row(popularUrl({ since, per: 40 }), parseSepia).catch(() => null),
+        row(archiveUrl({ query: CLASSICS.query, sort: CLASSICS.sort, page: 1, per: 30 }), parseArchive).catch(() => null),
+      ]);
+      return { popular, classics };
+    },
+    { seconds: HOME_SECONDS, keep: (v) => Array.isArray(v.popular) && Array.isArray(v.classics) },
+  );
+  const list = (v) => (Array.isArray(v) ? v.slice(0, HOME_CARDS) : null);
+  return { popular: list(value?.popular), classics: list(value?.classics) };
 }

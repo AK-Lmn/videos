@@ -57,10 +57,10 @@ a{color:#be123c;text-decoration:none}a:hover{text-decoration:underline}
 .ib:hover{background:#f1f3f4;text-decoration:none}.ib.go{color:#e11d48}
 .logo{font-weight:700;font-size:22px;letter-spacing:-.02em;color:#1f2328;display:inline-flex;align-items:center;gap:8px}.logo b{font-weight:inherit}.logo span{color:#e11d48}.logo:hover{text-decoration:none}
 .logo i{display:inline-grid;place-items:center;border-radius:22%;background:#e11d48;color:#fff;font-style:normal}
-.home{min-height:calc(100vh - 60px);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
-.home .logo{font-size:44px;margin-bottom:28px}.home form{width:min(620px,100%)}
-.home .tag{color:#5f6368;margin:18px 0 0;text-align:center;max-width:560px;font-size:14px}
-.chips{display:flex;gap:10px;justify-content:center;margin-top:22px;flex-wrap:wrap}
+.home{display:flex;flex-direction:column;align-items:center;padding:44px 24px 8px}
+.home .logo{font-size:44px;margin-bottom:26px}.home form{width:min(620px,100%)}
+.home .tag{color:#5f6368;margin:16px 0 0;text-align:center;max-width:560px;font-size:14px}
+.chips{display:flex;gap:8px 10px;justify-content:center;margin-top:20px;flex-wrap:wrap;max-width:760px}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:18px;background:#f8f9fa;border:1px solid #f1f3f4;color:#3c4043;font-size:14px}.chip:hover{border-color:#dadce0;text-decoration:none}
 header.top{display:flex;align-items:center;gap:20px;padding:18px 24px 0;flex-wrap:wrap}header.top form{flex:1;max-width:690px;min-width:260px}
 .filters{display:flex;gap:6px 22px;flex-wrap:wrap;padding:14px 24px 0;align-items:center;font-size:14px}
@@ -89,7 +89,34 @@ footer.f{padding:0 24px 40px;color:#70757a;font-size:12px;max-width:720px}
 .btn{display:inline-flex;align-items:center;gap:8px;padding:8px 16px;border-radius:20px;border:1px solid #e1e3e6;color:#1f2328;font-weight:500;font-size:14px}.btn:hover{border-color:#c4c7cc;text-decoration:none}
 .btn.main{background:#e11d48;border-color:#e11d48;color:#fff}.btn.main:hover{background:#be123c}
 .desc{white-space:pre-line;background:#f8f9fa;border-radius:12px;padding:14px 16px;color:#3c4043;font-size:14px;overflow-wrap:anywhere}
-@media (max-width:700px){header.top,.filters,main,footer.f{padding-left:16px;padding-right:16px}header.top{padding-top:14px}}
+section.rowsec{margin:0 0 30px}section.rowsec h2,.how h2{font-size:18px;line-height:1.3;margin:0 0 12px;letter-spacing:-.01em}section.rowsec h2 small{font-weight:400;font-size:13px;color:#70757a;margin-left:6px}
+.row{display:grid;grid-auto-flow:column;grid-auto-columns:min(78%,280px);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-padding:0 16px;margin:0 -16px;padding:0 16px 10px;overscroll-behavior-x:contain}
+.row>.v{scroll-snap-align:start;min-width:0}
+.how{border:1px solid #e1e3e6;border-radius:14px;padding:18px 20px;background:#f8f9fa;margin-top:8px}
+.how .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:18px 28px}.how h3{font-size:15px;margin:0 0 6px}.how p{margin:0 0 8px;color:#3c4043;font-size:14px}
+.how code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#eceff1;border-radius:5px;padding:1px 5px;overflow-wrap:anywhere}
+.how pre{margin:6px 0 0;padding:10px 12px;border-radius:8px;background:#eceff1;overflow-x:auto;font-size:13px}.how pre code{background:none;padding:0;overflow-wrap:normal}
+.surprise{margin:14px 0 0;font-size:14px;text-align:center}
+@media (min-width:900px){.row{grid-auto-flow:row;grid-auto-columns:auto;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:22px 18px;overflow:visible;margin:0;padding:0;scroll-snap-type:none}}
+@media (max-width:899px){.how .cols{grid-template-columns:1fr}}
+@media (max-width:700px){header.top,.filters,main,footer.f{padding-left:16px;padding-right:16px}header.top{padding-top:14px}.home{padding:28px 16px 4px}.home .logo{font-size:36px}}
+:root{color-scheme:light dark}
+@media (prefers-color-scheme:dark){
+body{color:#e6e8eb;background:#0f1115}a{color:#fb7185}
+.box{background:#171a20;border-color:#2a2e35;box-shadow:none}.box:focus-within{border-color:#fb7185;box-shadow:none}
+.ib{color:#9aa0a6}.ib:hover{background:#23272e}.ib.go{color:#fb7185}
+.logo,.v h3 a,.watch .by b,.pager a,.btn{color:#e6e8eb}.empty b{color:#f1f3f4}
+.home .tag,.v p,.watch .by,.empty,.meta,.filters label,footer.f,section.rowsec h2 small{color:#9aa0a6}
+.chip{background:#171a20;border-color:#2a2e35;color:#d2d5d9}.chip:hover{border-color:#4a4f58}
+.pill{border-color:#2a2e35;color:#d2d5d9}.pill:hover{border-color:#4a4f58}.pill.on{background:#3b1220;border-color:#9f1239;color:#fecdd3}
+.note{background:#2a1a0c;border-color:#7c3a12;color:#fdba74}
+.v .th{background-color:#23272e}
+.srcb{background:#23272e;color:#aeb4bb}.srcb.archive{background:#13233f;color:#93c5fd}.srcb.peertube{background:#3b1220;color:#fda4af}
+.pager a,.btn{border-color:#2a2e35}.pager a:hover,.btn:hover{border-color:#4a4f58}
+.btn.main{background:#e11d48;border-color:#e11d48;color:#fff}.btn.main:hover{background:#be123c}
+.desc{background:#171a20;color:#d2d5d9}
+.how{background:#171a20;border-color:#2a2e35}.how p{color:#c4c8cd}.how code,.how pre{background:#23272e}
+}
 `;
 
 const shell = (title, body, { bar = true, noindex = false } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="videos.flisk.si: search open video sources (PeerTube and the Internet Archive) and watch the result. Not YouTube.">${noindex ? '<meta name="robots" content="noindex">' : ''}<link rel="icon" href="${FAVICON}">${bar ? SEARCH_LINK : ''}${FONTS}<style>${CSS}</style></head><body>${BAR}${body}</body></html>`;
@@ -99,10 +126,29 @@ const logo = (size) => `<a class="logo" href="/"><i style="width:${size}px;heigh
 // The filters (source, length) ride along as hidden fields, so a new search keeps them.
 const searchBox = (q, { src, dur } = {}, autofocus = false) => `<form class="box" action="/" method="get" role="search"><input name="q" value="${esc(q)}" aria-label="Search videos" placeholder="Search open videos" autocomplete="off" maxlength="200"${autofocus ? ' autofocus' : ''}>${src && src !== 'all' ? `<input type="hidden" name="src" value="${esc(src)}">` : ''}${dur ? `<input type="hidden" name="dur" value="${esc(dur)}">` : ''}<button class="ib go" type="submit" aria-label="Search">${ICON.search(20)}</button></form>`;
 
-export const homePage = () =>
+// The topic chips on the home page, each a plain search link. "Surprise me" picks one of them.
+export const TOPICS = ['Science', 'Nature', 'Space', 'History', 'Music', 'Documentary', 'Education', 'Technology', 'Art', 'Cooking', 'Sport', 'Travel'];
+const topicPath = (t) => searchPath({ q: t.toLowerCase() });
+const ORIGIN = 'https://videos.flisk.si';
+const ext = (href, text) => `<a href="${esc(href)}" rel="noopener noreferrer">${esc(text)}</a>`;
+
+const rowSection = (title, note, results) =>
+  Array.isArray(results) && results.length ? `<section class="rowsec"><h2>${esc(title)}<small>${esc(note)}</small></h2><div class="row">${results.map(card).join('')}</div></section>` : '';
+
+const howItWorks = () =>
+  `<section class="how" aria-labelledby="how"><h2 id="how">How it works</h2><div class="cols">` +
+  `<div><h3>Where results come from</h3><p>Open video is video that anyone can publish and watch on independent public servers, with no single company in charge. Results come from ${ext('https://joinpeertube.org', 'PeerTube')}, found through ${ext('https://sepiasearch.org', 'SepiaSearch')}, and from the ${ext('https://archive.org/details/movies', 'Internet Archive')}. Not YouTube.</p></div>` +
+  `<div><h3>Add it as a search engine</h3><p>In Dia, Chrome or Edge: Settings, Search engine, Manage search engines, Add. Name <code>flisk videos</code>, shortcut <code>v</code>, URL <code>${esc(`${ORIGIN}/?q=%s`)}</code>. Then type <code>v</code>, a space and your search in the address bar.</p></div>` +
+  `<div><h3>Use the API</h3><p>Public JSON, no key, CORS open.</p><pre><code>${esc(`curl '${ORIGIN}/api/search?q=ljubljana'`)}</code></pre></div>` +
+  `</div></section>`;
+
+// `popular` and `classics` are lists of results, or null/empty when that source did not answer: a row that is not there
+// is simply left out and the rest of the page is the same. `random` is injected so a test can pin the "Surprise me" link.
+export const homePage = ({ popular = null, classics = null, random = Math.random } = {}) =>
   shell(
     'videos.flisk.si: search and watch open videos',
-    `<div class="home">${logo(44)}${searchBox('', {}, true)}<p class="tag">Search PeerTube and the Internet Archive in one box and watch the result. These are open video sources, not YouTube.</p><div class="chips"><a class="chip" href="/?q=ljubljana">${ICON.search(16)}ljubljana</a><a class="chip" href="/?q=public+domain+film&amp;src=archive">${ICON.search(16)}public domain film</a><a class="chip" href="/?q=linux&amp;dur=short">${ICON.search(16)}linux, short</a></div></div>`,
+    `<div class="home">${logo(44)}${searchBox('', {}, true)}<p class="tag">Search PeerTube and the Internet Archive in one box and watch the result. These are open video sources, not YouTube.</p><nav class="chips" aria-label="Topics">${TOPICS.map((t) => `<a class="chip" href="${esc(topicPath(t))}">${esc(t)}</a>`).join('')}</nav><p class="surprise"><a href="${esc(topicPath(TOPICS[Math.floor(random() * TOPICS.length)]))}">Surprise me</a></p></div>` +
+      `<main>${rowSection('Popular on PeerTube', 'most watched documentaries this month', popular)}${rowSection('Classic films and shorts', 'from the Internet Archive', classics)}${howItWorks()}</main>`,
   );
 
 const DUR_FILTERS = [[null, 'Any length'], ['short', 'Short (under 4 min)'], ['medium', 'Medium (4 to 20 min)'], ['long', 'Long (over 20 min)']];

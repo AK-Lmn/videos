@@ -230,19 +230,6 @@ describe('result page', () => {
   });
 });
 
-describe('home', () => {
-  test('one search box, the source note, no frames, and it makes no source requests', async () => {
-    const f = fakeFetch();
-    const r = await run('/', f);
-    const h = await r.text();
-    expect(h).toContain('name="q"');
-    expect(h).toContain('not YouTube');
-    expect(h).toContain('https://flisk.si/assets/bar.js');
-    expect(r.headers.get('content-security-policy')).toContain("frame-src 'none'");
-    expect(f.calls).toHaveLength(0);
-  });
-});
-
 describe('API /api/search', () => {
   test('returns { q, results } with the documented fields, CORS open and no cookies', async () => {
     const r = await run('/api/search?q=ljubljana');

@@ -1,0 +1,41 @@
+# videos.flisk.si
+
+Search open video sources and watch the result, from the browser's address bar. A Cloudflare Worker with no database, no keys and no dependencies.
+
+These are open-video sources, not YouTube. There is no YouTube scraping and no use of YouTube's private APIs.
+
+- **PeerTube**, through [SepiaSearch](https://sepiasearch.org), the search engine of the federated PeerTube network.
+- **Internet Archive**, the `movies` collection, through its [advanced search](https://archive.org/advancedsearch.php).
+
+Both are queried in parallel (one request each per page view, answers cached 10 minutes). If one does not answer, the other one's results are shown with a small note. Results are interleaved and de-duplicated. Filters are plain links: length (short under 4 minutes, medium, long over 20 minutes) and source. The Internet Archive cannot filter by length, so for it the filter is applied to the runtime it reports, and items with no runtime are left out of a length-filtered search.
+
+The watch page (`/watch?src=peertube&host=<host>&id=<id>` or `/watch?src=archive&id=<identifier>`) embeds the source's own player in a sandboxed iframe, with the title, description, channel, a link to the original page and a "More like this" search. See AGENTS.md for how the host and id are validated and how the Content-Security-Policy is built.
+
+## API
+
+`GET /api/search?q=&src=all|peertube|archive&dur=short|medium|long&page=` returns
+
+```json
+{ "q": "ljubljana", "page": 1, "hasMore": true, "sources": { "peertube": "ok", "archive": "ok" },
+  "results": [{ "id": "...", "src": "peertube", "host": "video.example.org", "title": "...", "channel": "...",
+                "thumbnail": "https://...", "duration": 1071, "views": 3, "published": "2006-12-08T06:23:59.019Z",
+                "url": "https://video.example.org/videos/watch/...", "watch": "https://videos.flisk.si/watch?src=peertube&host=...&id=..." }] }
+```
+
+`duration` is in seconds. For the Internet Archive `views` is its download count and `host` is `archive.org`. Public JSON, CORS open, no cookies. Errors are JSON: 400 for a bad parameter, 405 for anything but GET and HEAD, 502 when no source answers.
+
+## Make it a search engine in Dia/Chrome/Edge/Firefox
+
+The site publishes an OpenSearch descriptor at `https://videos.flisk.si/opensearch.xml` and the home and result pages advertise it with a `<link rel="search">` tag.
+
+- **Dia, Chrome, Edge**: Settings, Search engine, Manage search engines, Add. Name `flisk videos`, shortcut `v`, URL `https://videos.flisk.si/?q=%s`. Then type `v`, a space, and your search in the address bar. (Visiting the site first may also list it under "Inactive shortcuts" for one-click activation.)
+- **Firefox**: open the site and use the address bar's "Add flisk videos" entry, or add it under Settings, Search, Search Shortcuts.
+
+## Develop
+
+```bash
+bun test
+bun run dev        # http://localhost:8803, live sources, no cache
+bun run check      # wrangler dry-run bundle
+bun scripts/make-icon.js   # regenerates src/icon.js and src/icon-16.js
+```

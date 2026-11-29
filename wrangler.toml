@@ -1,0 +1,12 @@
+name = "flisk-videos"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+# videos.flisk.si on the flisk.si zone. No database, no KV, no secrets, no AI: free open video sources
+# (SepiaSearch and the Internet Archive), answers kept 10 minutes in the Cache API.
+routes = [{ pattern = "videos.flisk.si", custom_domain = true }]
+
+[vars]
+PUBLIC_ORIGIN = "https://videos.flisk.si"
+
+# Local: bun run dev (port 8803). wrangler dev does not work under Bun.

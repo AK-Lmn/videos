@@ -1,0 +1,16 @@
+# AGENTS.md
+
+videos.flisk.si: a Cloudflare Worker (`src/index.js`) that searches open video sources and shows a watch page. No database, no secrets, no dependencies.
+
+- Check before you push: `bun test` and `bunx wrangler@4 deploy --dry-run --outdir dist-worker` (CI runs both). Send the dry-run output outside the repo if you run it from an agent.
+- Run locally: `bun run dev` (port 8803, live sources, no cache). `wrangler dev` does not work under Bun.
+- `wrangler deploy` is the user's call. Never run it without asking.
+- Sources are SepiaSearch (the PeerTube network) and the Internet Archive. No YouTube, no scraping, no private APIs. Keep it that way; the README says so too.
+- Be gentle with them: the `user-agent` is `flisk-videos/1.0 (https://videos.flisk.si)` (no personal e-mail), answers stay 10 minutes in the Cache API, one request per source per page view. Tests and scripts use fakes. Do at most a few real requests by hand to check a response shape, never a loop.
+- Embed and CSP design (the security core of this repo):
+  - `/watch` validates `src`, `host` and `id` strictly (`src/validate.js`): a host is a lowercase public hostname (no port, userinfo, IP literal, `localhost` or internal TLD), an id is a UUID or 22-character short id (PeerTube) or an Archive identifier. Anything else is a 400, before any request is made.
+  - The player is one iframe with `sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"`, `referrerpolicy="no-referrer"`, `allow="fullscreen"`, `loading="lazy"`.
+  - The CSP is built per response (`csp()` in `src/index.js`). `frame-src` is `'none'` on every page except `/watch`, where it is exactly the embed origin (`https://<host>` or `https://archive.org`), never `https:` or a wildcard.
+  - Thumbnails are loaded straight from the third party, with no image proxy of ours. `img-src` lists only the exact hosts of the thumbnails on that page (in practice `sepiasearch.org`, the PeerTube network's image proxy, and `archive.org`); thumbnail URLs must be https, plain hostname, no port. Never `img-src https:`.
+  - Remote strings are text: titles, channels and descriptions are cleaned, capped and passed through `esc()`. URLs we print (original page, embed) are built from validated parts, not copied from a response.
+  - The watch page makes one request to the video's own host (`https://<host>/api/v1/videos/<id>`, redirects not followed) or to the Archive; a bad host cannot be steered to another path or location.

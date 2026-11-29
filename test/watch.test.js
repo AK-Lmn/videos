@@ -1,0 +1,254 @@
+import { describe, expect, test } from 'bun:test';
+import { handle, csp } from '../src/index.js';
+import { validHost, validId, httpsImage, pageNumber } from '../src/validate.js';
+import { embedUrl, embedOrigin, videoDetails } from '../src/watch.js';
+import { fakeFetch, fakeCache, ARCHIVE, SEPIA, PEERTUBE_VIDEO } from './fakes.js';
+
+const UUID = 'ea93f187-4ac1-4d1a-acdb-5d9ff733563f';
+const SHORT = 'uY4UNAootBt25BeiVyf8tn';
+const peertube = () => Response.json(PEERTUBE_VIDEO);
+const run = (path, fetch = fakeFetch({ peertube }), init) => handle(new Request(`https://videos.flisk.si${path}`, init), {}, { fetch, cache: null });
+const directive = (policy, name) => policy.split('; ').find((d) => d.startsWith(`${name} `));
+
+describe('host validation', () => {
+  test('accepts plain public hostnames', () => {
+    for (const h of ['video.igem.org', 'peertube.example.co.uk', 'tube-1.example.org', 'a.bc', 'xn--80ak6aa92e.xn--p1ai', 'x'.repeat(63) + '.org']) expect(validHost(h)).toBe(true);
+  });
+  test('rejects paths, userinfo, ports, IP literals, localhost, internal names, uppercase and oversized names', () => {
+    const bad = [
+      'evil.com/x', 'evil.com?x=1', 'evil.com#x', 'evil.com\\x', 'a@b.com', 'user:pw@b.com', 'b.com:8443', 'b.com:80',
+      '127.0.0.1', '10.0.0.1', '0.0.0.0', '1.2.3.4', '0x7f.0.0.1', '2130706433', '[::1]', '::1', '[2001:db8::1]',
+      'localhost', 'LOCALHOST', 'foo.localhost', 'localhost.example.com', 'intranet', 'printer.local', 'db.internal', 'a.test', 'a.example', 'a.invalid', 'a.onion', '1.0.0.127.in-addr.arpa', 'router.lan',
+      'EVIL.com', 'Video.igem.org', 'video.IGEM.org', 'ǝvil.com',
+      'a'.repeat(64) + '.org', ('a'.repeat(60) + '.').repeat(5) + 'org', 'a'.repeat(300) + '.com',
+      '', ' ', ' a.com', 'a.com ', 'a.com.', '.a.com', 'a..com', '-a.com', 'a-.com', 'a.c', 'a.c0m', 'a.com\n', 'a b.com', 'a_b.com', 'http://a.com', null, undefined, 42, ['a.com'],
+    ];
+    for (const h of bad) expect([h, validHost(h)]).toEqual([h, false]);
+  });
+});
+
+describe('id validation', () => {
+  test('PeerTube: a UUID or a 22-character short id', () => {
+    for (const id of [UUID, SHORT, '0123abcd-0123-4abc-8def-0123456789ab']) expect(validId('peertube', id)).toBe(true);
+    for (const id of ['', '123', 'ea93f187-4ac1-4d1a-acdb-5d9ff733563', `${UUID}x`, `${UUID}/../x`, 'uY4UNAootBt25BeiVyf8t', 'uY4UNAootBt25BeiVyf8tn0', 'uY4UNAootBt25BeiVyf8t0', '../../etc/passwd', `${UUID}?a=1`, `${UUID}\n`, UUID.toUpperCase(), null, undefined]) expect([id, validId('peertube', id)]).toEqual([id, false]);
+  });
+  test('Archive: letters, digits, dot, underscore, hyphen; starts with a letter or digit; at most 100 characters', () => {
+    for (const id of ['N1SLV_20250929_040000', 'ljubljana-film', 'a', 'A.b_c-1', '0abc', 'x'.repeat(100)]) expect(validId('archive', id)).toBe(true);
+    for (const id of ['', '_a', '-a', '.a', '..', 'a/b', 'a b', 'a?b', 'a#b', 'a%2Fb', 'a\\b', 'a:b', '"x', 'x'.repeat(101), 'é', 'a\n', null]) expect([id, validId('archive', id)]).toEqual([id, false]);
+  });
+  test('an unknown source has no valid ids', () => expect(validId('youtube', 'dQw4w9WgXcQ')).toBe(false));
+  test('page numbers', () => {
+    expect([pageNumber(null), pageNumber(''), pageNumber('1'), pageNumber('50')]).toEqual([1, 1, 1, 50]);
+    for (const p of ['0', '51', '-1', '1.5', 'x', '1e2', '1000']) expect(pageNumber(p)).toBeNull();
+  });
+});
+
+describe('/watch rejects anything unvalidated with 400, before any request is made', () => {
+  const cases = [
+    '/watch',
+    '/watch?src=youtube&id=dQw4w9WgXcQ',
+    `/watch?src=peertube&id=${UUID}`,
+    `/watch?src=peertube&host=evil.com/x&id=${UUID}`,
+    `/watch?src=peertube&host=127.0.0.1&id=${UUID}`,
+    `/watch?src=peertube&host=localhost&id=${UUID}`,
+    `/watch?src=peertube&host=a%40b.com&id=${UUID}`,
+    `/watch?src=peertube&host=video.igem.org:8443&id=${UUID}`,
+    `/watch?src=peertube&host=VIDEO.IGEM.ORG&id=${UUID}`,
+    `/watch?src=peertube&host=${'a'.repeat(300)}.com&id=${UUID}`,
+    `/watch?src=peertube&host=video.igem.org&id=${UUID}/../../x`,
+    '/watch?src=peertube&host=video.igem.org&id=short',
+    '/watch?src=archive',
+    '/watch?src=archive&id=a/b',
+    '/watch?src=archive&id=..',
+    `/watch?src=archive&id=${'x'.repeat(101)}`,
+    '/watch?src=archive&id=%0Ax',
+  ];
+  for (const path of cases) {
+    test(path.slice(0, 80), async () => {
+      const f = fakeFetch({ peertube });
+      const r = await run(path, f);
+      expect(r.status).toBe(400);
+      expect(f.calls).toHaveLength(0);
+      expect(directive(r.headers.get('content-security-policy'), 'frame-src')).toBe("frame-src 'none'");
+      expect(await r.text()).not.toContain('<iframe');
+    });
+  }
+});
+
+describe('/watch for a PeerTube video', () => {
+  const path = `/watch?src=peertube&host=video.igem.org&id=${UUID}`;
+  test('fetches only the fixed details URL of that host, without following redirects', async () => {
+    const f = fakeFetch({ peertube });
+    await run(path, f);
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].url).toBe(`https://video.igem.org/api/v1/videos/${UUID}`);
+    expect(f.calls[0].init.redirect).toBe('manual');
+    expect(f.calls[0].init.headers['user-agent']).toBe('flisk-videos/1.0 (https://videos.flisk.si)');
+  });
+  test('the CSP allows framing exactly that one origin and nothing wider', async () => {
+    const r = await run(path);
+    expect(r.status).toBe(200);
+    const policy = r.headers.get('content-security-policy');
+    expect(directive(policy, 'frame-src')).toBe('frame-src https://video.igem.org');
+    expect(policy).not.toContain('*');
+    expect(policy).not.toMatch(/frame-src[^;]*https:(\s|;|$)/);
+    expect(policy).not.toContain('child-src');
+    expect(directive(policy, 'default-src')).toBe("default-src 'none'");
+    expect(directive(policy, 'frame-ancestors')).toBe("frame-ancestors 'none'");
+    expect(directive(policy, 'img-src')).toBe("img-src 'self' data: https://flisk.si");
+    expect(policy.split('video.igem.org')).toHaveLength(2); // the host appears once, in frame-src
+  });
+  test('the player is one sandboxed, lazy, no-referrer iframe on the embed URL', async () => {
+    const h = await (await run(path)).text();
+    expect(h.match(/<iframe/g)).toHaveLength(1);
+    expect(h).toContain(`<iframe src="https://video.igem.org/videos/embed/${UUID}"`);
+    expect(h).toContain('sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"');
+    expect(h).toContain('referrerpolicy="no-referrer"');
+    expect(h).toContain('allow="fullscreen"');
+    expect(h).toContain('loading="lazy"');
+  });
+  test('title, channel, description are escaped text; links to the original and to similar videos', async () => {
+    const h = await (await run(path)).text();
+    expect(h).toContain('<h1>A &lt;script&gt;alert(1)&lt;/script&gt; video</h1>');
+    expect(h).not.toContain('<script>alert(1)');
+    expect(h).toContain('<b>Chan &lt;x&gt;</b>');
+    expect(h).toContain('Line one\nLine &lt;b&gt;two&lt;/b&gt; &amp; more');
+    expect(h).toContain('1.2K views');
+    expect(h).toContain('6 May 2020');
+    expect(h).toContain('12:34');
+    expect(h).toContain(`href="https://video.igem.org/videos/watch/${UUID}" rel="noopener noreferrer" target="_blank"`);
+    expect(h).toContain('Open on video.igem.org');
+    expect(h).toContain('More like this');
+    expect(h).toContain('href="/?q=A%20%3Cscript%3Ealert(1)%3C%2Fscript%3E%20video"');
+    expect(h).toContain('<meta name="robots" content="noindex">');
+  });
+  test('a long description is capped', async () => {
+    const f = fakeFetch({ peertube: () => Response.json({ ...PEERTUBE_VIDEO, description: 'x'.repeat(50000) }) });
+    const h = await (await run(path, f)).text();
+    expect(h.match(/x{10,}/)[0].length).toBe(1500);
+  });
+  test('the short id works too', async () => {
+    const r = await run(`/watch?src=peertube&host=video.igem.org&id=${SHORT}`);
+    expect(r.status).toBe(200);
+    expect(await r.text()).toContain(`/videos/embed/${SHORT}`);
+  });
+  test('404 from the host is a 404 page with no player; other failures keep the player and say details are missing', async () => {
+    for (const status of [404, 403, 401, 410]) {
+      const r = await run(path, fakeFetch({ peertube: () => new Response('', { status }) }));
+      expect(r.status).toBe(404);
+      expect(await r.text()).not.toContain('<iframe');
+      expect(directive(r.headers.get('content-security-policy'), 'frame-src')).toBe("frame-src 'none'");
+    }
+    for (const bad of [() => new Response('', { status: 500 }), () => new Response('<html>', { status: 200 }), () => new Response('', { status: 302, headers: { location: 'http://127.0.0.1/' } }), () => { throw new Error('dns'); }]) {
+      const r = await run(path, fakeFetch({ peertube: bad }));
+      expect(r.status).toBe(200);
+      const h = await r.text();
+      expect(h).toContain('could not be loaded from video.igem.org');
+      expect(h).toContain('<iframe');
+      expect(directive(r.headers.get('content-security-policy'), 'frame-src')).toBe('frame-src https://video.igem.org');
+    }
+  });
+  test('details are cached for 10 minutes', async () => {
+    const cache = fakeCache();
+    const f = fakeFetch({ peertube });
+    const target = { src: 'peertube', host: 'video.igem.org', id: UUID };
+    await videoDetails(target, { fetch: f, cache });
+    const again = await videoDetails(target, { fetch: f, cache });
+    expect(f.calls).toHaveLength(1);
+    expect(again.status).toBe('ok');
+    expect([...cache.store.values()][0].headers.get('cache-control')).toBe('public, max-age=600');
+  });
+});
+
+describe('/watch for an Internet Archive video', () => {
+  const path = '/watch?src=archive&id=N1SLV_20250929_040000';
+  test('embeds archive.org/embed, with the CSP framing exactly https://archive.org', async () => {
+    const r = await run(path);
+    expect(r.status).toBe(200);
+    const h = await r.text();
+    expect(h).toContain('<iframe src="https://archive.org/embed/N1SLV_20250929_040000"');
+    expect(h).toContain('sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"');
+    expect(directive(r.headers.get('content-security-policy'), 'frame-src')).toBe('frame-src https://archive.org');
+    expect(h).toContain('href="https://archive.org/details/N1SLV_20250929_040000"');
+    expect(h).toContain('Open on archive.org');
+    expect(h).toContain('N1SLV : September 29, 2025');
+    expect(h).toContain('News &amp; weather'); // description: tags removed, text escaped
+    expect(h).not.toContain('<script>alert');
+    expect(h).toContain('N1 Slovenija, Other');
+  });
+  test('looks the identifier up in the Archive search (movies only), one request', async () => {
+    const f = fakeFetch();
+    await run(path, f);
+    expect(f.calls).toHaveLength(1);
+    const u = new URL(f.calls[0].url);
+    expect(u.host).toBe('archive.org');
+    expect(u.searchParams.get('q')).toBe('identifier:"N1SLV_20250929_040000" AND mediatype:movies');
+    expect(u.searchParams.get('rows')).toBe('1');
+  });
+  test('an identifier the Archive does not know is a 404; an Archive failure keeps the player', async () => {
+    const none = await run(path, fakeFetch({ archive: () => Response.json({ response: { numFound: 0, docs: [] } }) }));
+    expect(none.status).toBe(404);
+    expect(await none.text()).not.toContain('<iframe');
+    const down = await run(path, fakeFetch({ archive: () => new Response('', { status: 503 }) }));
+    expect(down.status).toBe(200);
+    expect(await down.text()).toContain('<iframe src="https://archive.org/embed/N1SLV_20250929_040000"');
+  });
+  test('a host parameter is ignored for the Archive: the embed origin is always archive.org', async () => {
+    const r = await run(`${path}&host=evil.example.org`);
+    expect(directive(r.headers.get('content-security-policy'), 'frame-src')).toBe('frame-src https://archive.org');
+    expect(await r.text()).not.toContain('evil.example.org');
+  });
+});
+
+describe('the CSP is per response', () => {
+  test('only /watch frames anything; every other page and route says frame-src none', async () => {
+    for (const path of ['/', '/?q=ljubljana', '/watch?src=bad', '/watch?src=archive&id=missing-video']) {
+      const f = path.includes('missing') ? fakeFetch({ archive: () => Response.json({ response: { docs: [] } }) }) : undefined;
+      expect(directive((await run(path, f)).headers.get('content-security-policy'), 'frame-src')).toBe("frame-src 'none'");
+    }
+    const a = await run(`/watch?src=peertube&host=video.igem.org&id=${UUID}`);
+    const b = await run(`/watch?src=peertube&host=tube.example.org&id=${UUID}`);
+    expect(directive(a.headers.get('content-security-policy'), 'frame-src')).toBe('frame-src https://video.igem.org');
+    expect(directive(b.headers.get('content-security-policy'), 'frame-src')).toBe('frame-src https://tube.example.org');
+  });
+  test('csp() never widens: an invalid frame origin or image host is ignored', () => {
+    for (const frameOrigin of ['https:', '*', 'https://*.example.org', 'http://a.example.org', 'https://a.example.org/x', 'https://127.0.0.1', 'https://a.example.org:8443', "'self'", null, undefined]) {
+      expect([frameOrigin, directive(csp({ frameOrigin }), 'frame-src')]).toEqual([frameOrigin, "frame-src 'none'"]);
+    }
+    const p = csp({ imgHosts: ['a.example.org', 'a.example.org', 'evil.com/x', '*', 'localhost', '127.0.0.1', 'b.example.org'] });
+    expect(directive(p, 'img-src')).toBe("img-src 'self' data: https://flisk.si https://a.example.org https://b.example.org");
+    expect(p).not.toContain('script-src \'unsafe-inline\'');
+    expect(directive(p, 'script-src')).toBe('script-src https://flisk.si https://flisk.sh');
+  });
+  test('embedUrl and embedOrigin are built from validated parts', () => {
+    expect(embedUrl({ src: 'peertube', host: 'video.igem.org', id: UUID })).toBe(`https://video.igem.org/videos/embed/${UUID}`);
+    expect(embedUrl({ src: 'archive', host: 'archive.org', id: 'abc' })).toBe('https://archive.org/embed/abc');
+    expect(embedOrigin({ src: 'archive' })).toBe('https://archive.org');
+    expect(embedOrigin({ src: 'peertube', host: 'video.igem.org' })).toBe('https://video.igem.org');
+  });
+});
+
+describe('a result from a hostile source cannot reach the page as markup or widen the CSP', () => {
+  test('hosts, ids and thumbnails that do not validate never appear', async () => {
+    const evil = { data: [
+      { uuid: UUID, name: 'ok', thumbnailUrl: 'https://img.example.org/a.jpg', channel: { host: 'good.example.org' } },
+      { uuid: UUID, name: 'bad host', thumbnailUrl: 'https://a.example.org/a.jpg', channel: { host: 'evil.com/x' } },
+      { uuid: '"><img src=x onerror=alert(1)>', name: 'bad id', channel: { host: 'good.example.org' } },
+      { uuid: '55555555-2222-4333-8444-555555555555', name: 'bad thumb', thumbnailUrl: 'https://*.evil.com; script-src *', channel: { host: 'good2.example.org' } },
+      { uuid: '66666666-2222-4333-8444-555555555555', name: 'bad thumb 2', thumbnailUrl: 'https://127.0.0.1/a.jpg', channel: { host: 'good3.example.org' } },
+    ] };
+    const r = await run('/?q=x&src=peertube', fakeFetch({ sepia: () => Response.json(evil) }));
+    const h = await r.text();
+    const policy = r.headers.get('content-security-policy');
+    expect(directive(policy, 'img-src')).toBe("img-src 'self' data: https://flisk.si https://img.example.org");
+    expect(h).not.toContain('evil.com');
+    expect(h).not.toContain('onerror');
+    expect(h).toContain('bad thumb'); // the video is kept, just without a thumbnail
+    expect(h).not.toContain('127.0.0.1');
+    expect(policy).not.toContain('script-src *');
+  });
+  test('httpsImage', () => {
+    expect(httpsImage('https://a.example.org/x.jpg?y=1')).toBe('https://a.example.org/x.jpg?y=1');
+    for (const u of ['', null, 'x', 'http://a.example.org/x', 'data:image/png;base64,AAA', 'https://a.example.org:444/x', 'https://u@a.example.org/x', `https://a.example.org/${'x'.repeat(2100)}`]) expect(httpsImage(u)).toBe('');
+  });
+});

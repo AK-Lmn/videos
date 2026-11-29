@@ -1,0 +1,199 @@
+// Video search for videos.flisk.si. Two open, free sources, no key, no scraping:
+//   peertube: SepiaSearch (sepiasearch.org), the search engine of the PeerTube network
+//   archive:  the Internet Archive's advanced search, restricted to mediatype:movies
+// Not YouTube, and nothing from YouTube's private APIs. Each source gets at most one request per page view, its answer
+// is kept 10 minutes in the Cache API, and a source that fails never fails the page: the other one is shown.
+import { cleanQuery, validHost, validId, httpsImage, inBucket, DURATIONS } from './validate.js';
+
+export const UA = 'flisk-videos/1.0 (https://videos.flisk.si)';
+export const PAGE_SIZE = 20;
+export const CACHE_SECONDS = 600;
+const TIMEOUT_MS = 5000;
+export const SOURCE_NAMES = { peertube: 'PeerTube', archive: 'Internet Archive' };
+
+// ---- text and number cleaning (everything remote is plain text from here on, escaped again when it is printed) ----
+const entities = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&#x27;': "'", '&nbsp;': ' ' };
+export const clean = (s, n) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
+const first = (v) => (Array.isArray(v) ? v.find((x) => typeof x === 'string') : v);
+// HTML (the Archive's descriptions) to plain text with line breaks kept. Entities are decoded once; the result is
+// still just text and is escaped when it is printed.
+export function plain(html, n) {
+  const s = String(first(html) ?? '')
+    .replace(/<(?:br|\/p|\/div|\/li|\/h\d)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&(?:amp|lt|gt|quot|#39|#x27|nbsp);/g, (m) => entities[m])
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return s.slice(0, n);
+}
+// Plain text (PeerTube descriptions are text, not HTML) with its line breaks kept, nothing decoded or stripped.
+export const lines = (t, n) =>
+  String(t ?? '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, '')
+    .replace(/[^\S\n]+/g, ' ')
+    .replace(/ ?\n ?/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, n);
+const count = (v) => (Number.isFinite(+v) && v !== null && v !== '' && +v >= 0 ? Math.round(+v) : null);
+const isoDate = (s) => {
+  const t = Date.parse(String(s ?? ''));
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+};
+// "01:02:03", "12:34", "754" or 754.5 -> seconds.
+export function seconds(v) {
+  const s = String(first(v) ?? '').trim();
+  if (/^\d{1,6}(\.\d+)?$/.test(s)) return Math.round(+s);
+  const m = /^(?:(\d{1,3}):)?(\d{1,3}):(\d{1,2})(?:\.\d+)?$/.exec(s);
+  return m ? +(m[1] || 0) * 3600 + +m[2] * 60 + +m[3] : null;
+}
+
+// ---- parsing: each returns an array of results (maybe empty), or null when the answer is not the shape we expect ----
+export function parseSepia(j) {
+  if (!j || !Array.isArray(j.data)) return null;
+  const out = [];
+  for (const x of j.data) {
+    if (!x || typeof x !== 'object' || x.isLive || x.nsfw === true) continue;
+    const host = x.channel?.host || x.account?.host;
+    const id = [x.uuid, x.shortUUID].find((v) => validId('peertube', v));
+    const title = clean(x.name, 200);
+    if (!id || !validHost(host) || !title) continue;
+    out.push({
+      id,
+      src: 'peertube',
+      host,
+      title,
+      channel: clean(x.channel?.displayName || x.account?.displayName || x.channel?.name, 100),
+      thumbnail: httpsImage(x.thumbnailUrl) || null,
+      duration: count(x.duration),
+      views: count(x.views),
+      published: isoDate(x.publishedAt),
+      url: `https://${host}/videos/watch/${id}`,
+      snippet: clean(x.truncatedDescription ?? x.description, 200),
+    });
+  }
+  return out;
+}
+
+export function parseArchive(j) {
+  const docs = j?.response?.docs;
+  if (!Array.isArray(docs)) return null;
+  const out = [];
+  for (const x of docs) {
+    if (!x || typeof x !== 'object' || !validId('archive', x.identifier)) continue;
+    const title = clean(first(x.title), 200);
+    if (!title) continue;
+    const creators = (Array.isArray(x.creator) ? x.creator : [x.creator]).filter((c) => typeof c === 'string').slice(0, 3);
+    out.push({
+      id: x.identifier,
+      src: 'archive',
+      host: 'archive.org',
+      title,
+      channel: clean(creators.join(', '), 100),
+      thumbnail: `https://archive.org/services/img/${x.identifier}`,
+      duration: seconds(x.runtime),
+      views: count(x.downloads), // the Archive has no view counter: downloads is the nearest number
+      published: isoDate(x.date),
+      url: `https://archive.org/details/${x.identifier}`,
+      snippet: clean(plain(x.description, 400), 200),
+    });
+  }
+  return out;
+}
+
+// ---- requests ----
+// { status, data }: status 0 when the request failed or timed out, data null when the body was not JSON.
+export async function getJson(fetch, url, { redirect = 'follow' } = {}) {
+  try {
+    const r = await fetch(url, { headers: { 'user-agent': UA, accept: 'application/json' }, signal: AbortSignal.timeout(TIMEOUT_MS), redirect });
+    if (!r.ok) return { status: r.status, data: null };
+    return { status: r.status, data: await r.json().catch(() => null) };
+  } catch {
+    return { status: 0, data: null };
+  }
+}
+
+export const sepiaUrl = ({ q, page, dur, per }) => {
+  const b = DURATIONS[dur];
+  return `https://sepiasearch.org/api/v1/search/videos?search=${encodeURIComponent(q)}&count=${per}&start=${(page - 1) * per}&nsfw=false${b ? `&durationMin=${b.min}${b.max === Infinity ? '' : `&durationMax=${b.max}`}` : ''}`;
+};
+// Lucene operators are dropped: the words are what matters, and a stray quote or colon must not break the query.
+export const archiveTerms = (q) => q.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, ' ').replace(/\s+/g, ' ').trim();
+export const archiveUrl = ({ query, page, per }) =>
+  `https://archive.org/advancedsearch.php?q=${encodeURIComponent(query)}${['identifier', 'title', 'creator', 'description', 'date', 'downloads', 'runtime'].map((f) => `&fl%5B%5D=${f}`).join('')}&rows=${per}&page=${page}&output=json`;
+
+// ---- cache: the Cache API of the Worker's data centre (free, no binding). Failures are never cached. ----
+const cacheKey = (name, params) => new Request(`https://videos.flisk.si/cache/${name}/v1?${new URLSearchParams(params)}`);
+export async function cached(cache, name, params, make) {
+  const key = cacheKey(name, params);
+  try {
+    const hit = await cache?.match(key);
+    if (hit) return await hit.json();
+  } catch {}
+  const value = await make();
+  if (value != null) {
+    try {
+      await cache?.put(key, new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${CACHE_SECONDS}` } }));
+    } catch {}
+  }
+  return value;
+}
+
+// One source, one request. { items, full } where `full` says the source may have more on the next page; null on failure.
+const FETCHERS = {
+  peertube: ({ q, page, dur, per }, { fetch, cache }) =>
+    cached(cache, 'sepia', { q: q.toLowerCase(), page, dur: dur || '', per }, async () => {
+      const { data } = await getJson(fetch, sepiaUrl({ q, page, dur, per }));
+      const all = parseSepia(data);
+      if (!all) return null;
+      return { items: all.filter((r) => inBucket(r.duration, dur)).slice(0, per), full: Array.isArray(data.data) && data.data.length >= per };
+    }),
+  archive: async ({ q, page, dur, per }, { fetch, cache }) => {
+    const terms = archiveTerms(q);
+    if (!terms) return { items: [], full: false };
+    return cached(cache, 'archive', { q: terms.toLowerCase(), page, dur: dur || '', per }, async () => {
+      const { data } = await getJson(fetch, archiveUrl({ query: `(${terms}) AND mediatype:movies`, page, per }));
+      const all = parseArchive(data);
+      if (!all) return null;
+      // The Archive cannot filter by length, so a length filter is applied here; items with no known runtime are left out.
+      return { items: all.filter((r) => inBucket(r.duration, dur)).slice(0, per), full: data.response.docs.length >= per };
+    });
+  },
+};
+
+// Take one from each list in turn, so neither source buries the other, and drop repeats (same video, or the same title
+// from the same channel).
+const norm = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export function interleave(lists, limit = Infinity) {
+  const seen = new Set();
+  const out = [];
+  const queues = lists.map((l) => [...l]);
+  while (queues.some((l) => l.length) && out.length < limit) {
+    for (const l of queues) {
+      const r = l.shift();
+      if (!r) continue;
+      const keys = [`${r.src}:${r.host}:${r.id}`, `${norm(r.title)}|${norm(r.channel)}`];
+      if (keys.some((k) => seen.has(k))) continue;
+      keys.forEach((k) => seen.add(k));
+      out.push(r);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+// { results, sources: { peertube, archive } each 'ok' | 'failed' | 'skipped', hasMore, page }
+export async function searchVideos({ q, src = 'all', page = 1, dur = null }, { fetch = globalThis.fetch, cache = globalThis.caches?.default } = {}) {
+  q = cleanQuery(q);
+  const wanted = src === 'all' ? Object.keys(FETCHERS) : [src].filter((s) => FETCHERS[s]);
+  const per = wanted.length > 1 ? PAGE_SIZE / 2 : PAGE_SIZE;
+  const answers = await Promise.all(wanted.map((s) => FETCHERS[s]({ q, page, dur, per }, { fetch, cache }).catch(() => null)));
+  const sources = { peertube: 'skipped', archive: 'skipped' };
+  wanted.forEach((s, i) => (sources[s] = answers[i] ? 'ok' : 'failed'));
+  const ok = answers.filter(Boolean);
+  return { results: interleave(ok.map((a) => a.items), PAGE_SIZE), sources, hasMore: ok.some((a) => a.full), page };
+}
